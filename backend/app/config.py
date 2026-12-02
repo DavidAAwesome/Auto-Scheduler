@@ -26,6 +26,8 @@ class Settings:
     email_codes_to_log: bool = False
     # Second model pass that checks the assistant's free-text replies before they are shown.
     assistant_self_review: bool = True
+    # Reading images (timetables) needs a stronger vision model than chat does. Empty: use openai_model.
+    openai_vision_model: str = ''
 
 
 @lru_cache
@@ -56,5 +58,6 @@ def get_settings() -> Settings:
         smtp_password=os.getenv('SMTP_PASSWORD', '').replace(' ', ''),
         smtp_from=os.getenv('SMTP_FROM', '').strip(),
         email_codes_to_log=os.getenv('EMAIL_CODES_TO_LOG', '').strip().lower() in {'1', 'true', 'yes'},
+        openai_vision_model=os.getenv('OPENAI_VISION_MODEL', '').strip(),
         assistant_self_review=os.getenv('ASSISTANT_SELF_REVIEW', 'true').strip().lower() not in {'0', 'false', 'no', 'off'},
     )

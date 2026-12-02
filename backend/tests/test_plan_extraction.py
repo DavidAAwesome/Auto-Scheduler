@@ -10,7 +10,8 @@ from app import plan_extraction
 from app.config import get_settings
 from app.plan_drafts import PlanDraft, draft_task, review_all, review_draft
 from app.plan_extraction import (
-    Extraction, LlmItem, LlmWindow, _convert_item, apply_answer, drafts_from_extraction, parse_text, without_asides,
+    Extraction, ImageReading, LlmItem, LlmWindow, _convert_item, apply_answer, drafts_from_extraction, parse_text,
+    without_asides,
 )
 from schedule_fixtures import NOW, setup_user
 
@@ -96,6 +97,12 @@ def timetable_extraction():
     ], notes=['No semester dates are visible.'])
 
 
+def as_reading(extraction, layout='list'):
+    """An image reading whose content is a list of items (a list-style timetable), not grid blocks."""
+    return ImageReading(layout=layout, timeAxis='', columns=[], items=extraction.items,
+                        repeatStartDate=None, repeatUntil=None, notes=extraction.notes)
+
+
 @pytest.fixture
 def with_ai(monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'sk-test-not-real')
@@ -111,8 +118,9 @@ def test_timetable_image_extracts_recurring_classes_and_asks_for_semester_dates_
 
     def fake_model(inputs):
         seen['inputs'] = inputs
-        return timetable_extraction()
-    monkeypatch.setattr(plan_extraction, 'call_model', fake_model)
+        return as_reading(timetable_extraction())
+    monkeypatch.setattr(plan_extraction, 'call_vision_model', fake_model)
+    monkeypatch.setattr(plan_extraction, 'call_model', lambda inputs: pytest.fail('images use the vision reading'))
     image = {'mediaType': 'image/png', 'dataBase64': base64.b64encode(PNG).decode(), 'name': 'timetable.png'}
     response = client.post('/plan/interpret', json={'text': '', 'image': image, 'batchId': 'tt1'})
     assert response.status_code == 200, response.text
@@ -120,6 +128,7 @@ def test_timetable_image_extracts_recurring_classes_and_asks_for_semester_dates_
     assert body['provider'] == 'openai' and body['notes'] == ['No semester dates are visible.']
     image_part = seen['inputs'][-1]['content'][1]
     assert image_part['type'] == 'input_image' and image_part['image_url'].startswith('data:image/png;base64,')
+    assert image_part['detail'] == 'high'  # small print and 15-minute rows stay readable
     views = {v['draft']['title']: v for v in body['drafts']}
     assert all(v['draft']['repeat'] and v['draft']['date'] is None for v in views.values())  # recurring, not one-time
     assert views['CS101 Lecture']['draft']['sourceText'].startswith('CS101 LEC')  # original wording for review
@@ -574,6 +583,7 @@ def event_extraction(source, weekdays=(1,), **extra):
 
 def extract(monkeypatch, extraction, image=None):
     monkeypatch.setattr(plan_extraction, 'call_model', lambda inputs: extraction)
+    monkeypatch.setattr(plan_extraction, 'call_vision_model', lambda inputs: as_reading(extraction))
     text = '\n'.join(i.sourceText for i in extraction.items)  # what the user typed
     return plan_extraction.extract_with_model(text, image, NOW, NY, [])[0][0]
 

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.ai_errors import rate_limit_error
 from app.config import get_settings
 
 
@@ -103,7 +104,7 @@ def interpret_request(
             store=False,
         )
     except RateLimitError as exc:
-        raise HTTPException(status_code=429, detail='OpenAI rate limit reached. Try again shortly.') from exc
+        raise rate_limit_error(exc) from exc
     except APITimeoutError as exc:
         raise HTTPException(status_code=504, detail='OpenAI request timed out.') from exc
     except APIConnectionError as exc:
