@@ -119,6 +119,11 @@ def send_with_brevo(email: str, code: str):
     name, sender = parseaddr(settings.smtp_from or settings.smtp_username)
     if not sender:
         raise HTTPException(status_code=503, detail='Email sending is not set up on the server yet, so a code cannot be sent.')
+    # A key copied from Brevo's shortened list view ends in "…" and can't be sent as a header: say so, don't crash.
+    if not is_plain_ascii(settings.brevo_api_key):
+        log.error('BREVO_API_KEY contains characters an API key never has (often a shortened copy ending in "…"). '
+                  'Generate a new key in Brevo and paste the whole key.')
+        raise HTTPException(status_code=503, detail='Email sending is misconfigured on the server, so a code cannot be sent.')
     subject, text, html = code_email(code)
     body = json.dumps({'sender': {'name': name or 'AutoPlan', 'email': sender}, 'to': [{'email': email}],
                        'subject': subject, 'textContent': text, 'htmlContent': html}).encode()
@@ -134,6 +139,14 @@ def send_with_brevo(email: str, code: str):
     except OSError as error:
         log.error('Could not reach Brevo to send the sign-up code email: %s', error)
         raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
+    except Exception as error:  # Anything else must become a clear error, not a crash the browser reads as "offline".
+        log.error('Unexpected error sending the sign-up code email with Brevo: %s', type(error).__name__)
+        raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
+
+
+def is_plain_ascii(value: str) -> bool:
+    """API keys are printable ASCII with no spaces."""
+    return value.isascii() and value.isprintable() and ' ' not in value
 
 
 def send_code_email(email: str, code: str):
@@ -167,6 +180,9 @@ def send_code_email(email: str, code: str):
                 smtp.send_message(message)
     except (smtplib.SMTPException, OSError) as error:
         log.error('Could not send the sign-up code email: %s', error)
+        raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
+    except Exception as error:  # e.g. a password with characters SMTP can't send: a clear error, not a crash.
+        log.error('Unexpected error sending the sign-up code email over SMTP: %s', type(error).__name__)
         raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
 
 
