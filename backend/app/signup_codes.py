@@ -6,13 +6,17 @@ verified address (see auth.sync_user). Codes are stored hashed and removed once 
 """
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import parseaddr
 
 import certifi
 from fastapi import APIRouter, Depends, HTTPException
@@ -32,6 +36,7 @@ MAX_WRONG_ATTEMPTS = 5
 # After a correct code, how long the browser has to finish creating the account.
 VERIFIED_FOR = timedelta(minutes=30)
 EMAIL_PATTERN = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 
 
 class CodeRequest(BaseModel):
@@ -75,26 +80,60 @@ def is_verified(db, email: str) -> bool:
     return bool(record and aware(record['expires_at']) > now())
 
 
-def send_code_email(email: str, code: str):
+def code_email(code: str) -> tuple[str, str, str]:
+    """Subject, plain text and HTML of the sign-up code email."""
+    text = (f'Your AutoPlan verification code is {code}.\n\n'
+            'It expires in 5 minutes. If you did not try to create an AutoPlan account, you can ignore this email.\n')
+    html = ('<div style="font-family:Arial,sans-serif;color:#25283c">'
+            '<p>Your AutoPlan verification code is:</p>'
+            f'<p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:12px 0">{code}</p>'
+            '<p>It expires in <b>5 minutes</b>. If you did not try to create an AutoPlan account, you can ignore this email.</p>'
+            '</div>')
+    return f'Your AutoPlan code: {code}', text, html
+
+
+def send_with_brevo(email: str, code: str):
+    """Brevo's transactional email API (HTTPS, port 443), for hosts that block SMTP. SMTP_FROM is the sender and
+    must be a sender verified in Brevo."""
     settings = get_settings()
+    name, sender = parseaddr(settings.smtp_from or settings.smtp_username)
+    if not sender:
+        raise HTTPException(status_code=503, detail='Email sending is not set up on the server yet, so a code cannot be sent.')
+    subject, text, html = code_email(code)
+    body = json.dumps({'sender': {'name': name or 'AutoPlan', 'email': sender}, 'to': [{'email': email}],
+                       'subject': subject, 'textContent': text, 'htmlContent': html}).encode()
+    request = urllib.request.Request(BREVO_URL, data=body, method='POST', headers={
+        'api-key': settings.brevo_api_key, 'content-type': 'application/json', 'accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=15, context=ssl.create_default_context(cafile=certifi.where())) as response:
+            if response.status >= 300:
+                raise OSError(f'Brevo answered {response.status}')
+    except urllib.error.HTTPError as error:
+        log.error('Brevo refused the sign-up code email: %s %s', error.code, error.read()[:300])
+        raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
+    except OSError as error:
+        log.error('Could not reach Brevo to send the sign-up code email: %s', error)
+        raise HTTPException(status_code=502, detail='The verification email could not be sent. Try again in a moment.') from None
+
+
+def send_code_email(email: str, code: str):
+    """Brevo when BREVO_API_KEY is set (deployed), else SMTP (e.g. Gmail locally), else the development log."""
+    settings = get_settings()
+    if settings.brevo_api_key:
+        send_with_brevo(email, code)
+        return
     if not settings.smtp_host:
         if settings.email_codes_to_log:
             log.warning('EMAIL_CODES_TO_LOG is on: sign-up code for %s is %s', email, code)
             return
         raise HTTPException(status_code=503, detail='Email sending is not set up on the server yet, so a code cannot be sent.')
+    subject, text, html = code_email(code)
     message = EmailMessage()
-    message['Subject'] = f'Your AutoPlan code: {code}'
+    message['Subject'] = subject
     message['From'] = settings.smtp_from or settings.smtp_username
     message['To'] = email
-    message.set_content(
-        f'Your AutoPlan verification code is {code}.\n\n'
-        'It expires in 5 minutes. If you did not try to create an AutoPlan account, you can ignore this email.\n')
-    message.add_alternative(
-        '<div style="font-family:Arial,sans-serif;color:#25283c">'
-        '<p>Your AutoPlan verification code is:</p>'
-        f'<p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:12px 0">{code}</p>'
-        '<p>It expires in <b>5 minutes</b>. If you did not try to create an AutoPlan account, you can ignore this email.</p>'
-        '</div>', subtype='html')
+    message.set_content(text)
+    message.add_alternative(html, subtype='html')
     try:
         context = ssl.create_default_context(cafile=certifi.where())
         if settings.smtp_port == 465:

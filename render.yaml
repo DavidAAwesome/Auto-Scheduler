@@ -1,0 +1,37 @@
+# Render Blueprint for the AutoPlan API (render.com → New → Blueprint → pick this repository).
+# Secrets are marked sync: false: Render asks for them once in its dashboard; they are never stored in git.
+services:
+  - type: web
+    name: autoplan-api
+    runtime: python
+    plan: free
+    branch: main
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
+      - key: FIREBASE_PROJECT_ID
+        value: aiautoscheduler-4c0fc
+      - key: DATABASE_NAME
+        value: auto_scheduler
+      # The deployed website (Firebase Hosting). Add more origins comma-separated, no trailing slash.
+      - key: ALLOWED_ORIGINS
+        value: https://aiautoscheduler-4c0fc.web.app,https://aiautoscheduler-4c0fc.firebaseapp.com
+      - key: MONGODB_URI
+        sync: false
+      # Sign-up codes: Render's free plan blocks SMTP, so email goes through Brevo's HTTPS API.
+      - key: BREVO_API_KEY
+        sync: false
+      # Sender, e.g. AutoPlan <you@gmail.com>; must be a verified sender in Brevo.
+      - key: SMTP_FROM
+        sync: false
+      # Optional: enables the AI chat, image reading and assistant replies (without it, the built-in parser is used).
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: ASSISTANT_SELF_REVIEW
+        value: "true"

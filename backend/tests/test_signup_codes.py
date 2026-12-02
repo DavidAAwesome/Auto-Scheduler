@@ -147,6 +147,55 @@ def test_without_email_setup_the_server_says_so(environment, monkeypatch):
     client, _ = environment
     monkeypatch.delenv('SMTP_HOST', raising=False)
     monkeypatch.delenv('EMAIL_CODES_TO_LOG', raising=False)
+    monkeypatch.delenv('BREVO_API_KEY', raising=False)
     signup_codes.get_settings.cache_clear()
     response = request_code(client)
     assert response.status_code == 503 and 'not set up' in response.json()['detail']
+
+
+class FakeResponse:
+    status = 201
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def use_brevo(monkeypatch, sender='AutoPlan <sender@example.com>'):
+    monkeypatch.setenv('BREVO_API_KEY', 'test-brevo-key')
+    monkeypatch.setenv('SMTP_FROM', sender)
+    monkeypatch.delenv('SMTP_HOST', raising=False)
+    signup_codes.get_settings.cache_clear()
+
+
+def test_brevo_sends_the_code_over_https(environment, monkeypatch):
+    import json as json_lib
+    client, _ = environment
+    use_brevo(monkeypatch)
+    calls = []
+    monkeypatch.setattr(signup_codes.urllib.request, 'urlopen',
+                        lambda request, timeout, context: calls.append(request) or FakeResponse())
+    assert request_code(client).status_code == 201
+    [request] = calls
+    assert request.full_url == 'https://api.brevo.com/v3/smtp/email'
+    assert request.get_header('Api-key') == 'test-brevo-key'
+    body = json_lib.loads(request.data)
+    assert body['sender'] == {'name': 'AutoPlan', 'email': 'sender@example.com'}
+    assert body['to'] == [{'email': EMAIL}]
+    code = body['subject'].rsplit(' ', 1)[-1]
+    assert len(code) == 6 and code in body['textContent'] and code in body['htmlContent']
+    assert verify(client, code).status_code == 200
+
+
+def test_brevo_failure_is_reported_and_no_code_is_kept(environment, monkeypatch):
+    client, db = environment
+    use_brevo(monkeypatch)
+
+    def refuse(request, timeout, context):
+        raise signup_codes.urllib.error.HTTPError(request.full_url, 401, 'Unauthorized', {}, None)
+    monkeypatch.setattr(signup_codes.urllib.request, 'urlopen', refuse)
+    response = request_code(client)
+    assert response.status_code == 502 and 'could not be sent' in response.json()['detail']
+    assert db.signup_codes.count_documents({}) == 0

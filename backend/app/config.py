@@ -24,6 +24,8 @@ class Settings:
     smtp_from: str = ''
     # Development only: print sign-up codes to the server log instead of failing when SMTP isn't set up.
     email_codes_to_log: bool = False
+    # Brevo's email API sends over HTTPS, for hosts that block SMTP (e.g. Render's free plan). Used when set.
+    brevo_api_key: str = ''
     # Second model pass that checks the assistant's free-text replies before they are shown.
     assistant_self_review: bool = True
 
@@ -56,5 +58,6 @@ def get_settings() -> Settings:
         smtp_password=os.getenv('SMTP_PASSWORD', '').replace(' ', ''),
         smtp_from=os.getenv('SMTP_FROM', '').strip(),
         email_codes_to_log=os.getenv('EMAIL_CODES_TO_LOG', '').strip().lower() in {'1', 'true', 'yes'},
+        brevo_api_key=os.getenv('BREVO_API_KEY', '').strip(),
         assistant_self_review=os.getenv('ASSISTANT_SELF_REVIEW', 'true').strip().lower() not in {'0', 'false', 'no', 'off'},
     )
