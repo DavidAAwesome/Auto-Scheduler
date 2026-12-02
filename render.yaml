@@ -1,11 +1,10 @@
-# Render Blueprint for the AutoPlan API (render.com → New → Blueprint → pick this repository).
+# Render Blueprint for the AutoPlan API (render.com → New → Blueprint → pick this repository and branch).
 # Secrets are marked sync: false: Render asks for them once in its dashboard; they are never stored in git.
 services:
   - type: web
     name: autoplan-api
     runtime: python
     plan: free
-    branch: main
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
