@@ -86,6 +86,9 @@ def initialize_indexes(db):
     db.events.create_index([('user_id', 1), ('source', 1), ('date', 1)])
     db.calendar_connections.create_index([('user_id', 1), ('provider', 1)], unique=True)
     db.signup_codes.create_index('email', unique=True)
+    # One row per code email sent, for the per-IP and daily limits; MongoDB deletes rows after a day.
+    db.signup_code_sends.create_index('sent_at', expireAfterSeconds=24 * 60 * 60)
+    db.signup_code_sends.create_index([('ip', 1), ('sent_at', 1)])
     db.verified_emails.create_index('email', unique=True)
 
 
