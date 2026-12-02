@@ -76,7 +76,7 @@ Steps:
 
 1. **MongoDB Atlas → Network Access**: allow `0.0.0.0/0` (Render's free plan has no fixed IP address).
 2. **Brevo**: create a free account, verify the sender address (Senders & IP → Senders), and create an API key (SMTP & API → API Keys).
-3. **Render**: New → Blueprint → this repository. Enter `MONGODB_URI`, `BREVO_API_KEY`, `SMTP_FROM` (e.g. `AutoPlan <you@gmail.com>`) and, optionally, `OPENAI_API_KEY`. When it is live, open `https://autoplan-api.onrender.com/health`. If Render gives another address, put it in `frontend/.env.production`.
+3. **Render**: New → Blueprint → this repository. Enter `MONGODB_URI`, `BREVO_API_KEY`, `SMTP_FROM` (e.g. `AutoPlan <you@gmail.com>`) and, optionally, `OPENAI_API_KEY`. When it is live, open `https://auto-scheduler-lujb.onrender.com/health`. Put the service address Render shows in `frontend/.env.production` (currently `https://auto-scheduler-lujb.onrender.com`).
 4. **Website**, from the repository root:
    ```sh
    npm run build --prefix frontend
