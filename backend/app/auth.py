@@ -27,6 +27,8 @@ class PublicUser(BaseModel):
     avatarUrl: str | None = None
     # True once the address was confirmed by a sign-up code or by Google/Firebase.
     emailVerified: bool = False
+    # False only for accounts created since the setup screen existed, until they finish it (POST /auth/setup).
+    setupComplete: bool = True
 
 
 def public_user(user):
@@ -38,6 +40,8 @@ def public_user(user):
         email=user['email'],
         avatarUrl=f'/avatars/{avatar_id}' if avatar_id else None,
         emailVerified=bool(user.get('email_verified')),
+        # Accounts from before the setup screen have no flag and already use the app, so they count as set up.
+        setupComplete=user.get('setup_complete', True) is not False,
     )
 
 
@@ -94,7 +98,8 @@ def sync_user(claims, db):
         if claims.get('email_verified') is not True and not is_verified(db, email):
             raise HTTPException(status_code=403, detail='Verify your email with the code we sent before creating an account.')
         updates['email_verified'] = True
-    change = {'$set': updates, '$setOnInsert': {'created_at': datetime.now(timezone.utc)}}
+    # New accounts choose their hours and pacing on the setup screen before the app opens.
+    change = {'$set': updates, '$setOnInsert': {'created_at': datetime.now(timezone.utc), 'setup_complete': False}}
     if 'name' not in updates:
         change['$setOnInsert']['name'] = email.split('@')[0] or 'AutoPlan user'
     try:
@@ -112,6 +117,18 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
 def current_user(response: Response, user=Depends(get_current_user)):
     response.headers['Cache-Control'] = 'no-store'
     return public_user(user)
+
+
+@router.post('/setup', response_model=PublicUser)
+def complete_setup(user=Depends(get_current_user), db=Depends(get_database)):
+    """Ends first-run setup. The setup screen saves availability and preferences first; without at least one
+    available day the scheduler could never place work, so setup can't finish yet."""
+    availability = db.availability.find_one({'user_id': str(user['_id'])}, {'days': 1}) or {}
+    if not any(day.get('enabled') for day in availability.get('days') or []):
+        raise HTTPException(status_code=409, detail='Choose at least one day you can work, then finish setup.')
+    updated = db.users.find_one_and_update({'_id': user['_id']}, {'$set': {'setup_complete': True}},
+                                           return_document=ReturnDocument.AFTER)
+    return public_user(updated)
 
 
 @router.delete('/account', status_code=204)

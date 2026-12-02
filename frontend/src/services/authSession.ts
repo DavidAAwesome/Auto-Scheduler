@@ -12,8 +12,10 @@ export interface User {
   id: string; name: string; email: string; photoURL: string | null; hasCustomAvatar: boolean; provider: 'google' | 'password';
   /** From Firebase: whether the address is confirmed, and when the account was created (ISO), if known. */
   emailVerified: boolean; createdAt: string | null;
+  /** False for a new account until it finishes the setup screen (hours, focus and breaks). */
+  setupComplete: boolean;
 }
-type ServerProfile = { id: string; name: string; email: string; avatarUrl?: string | null; emailVerified?: boolean };
+type ServerProfile = { id: string; name: string; email: string; avatarUrl?: string | null; emailVerified?: boolean; setupComplete?: boolean };
 /** What POST /auth/signup-code returns after emailing a 6-digit code. */
 export type SignupCodeSent = { email: string; expiresInSeconds: number; resendInSeconds: number };
 type Session = { status: 'loading' | 'authenticated' | 'anonymous' | 'error'; user: User | null; error: string };
@@ -39,6 +41,8 @@ function toUser(profile: ServerProfile, firebaseUser: FirebaseUser): User {
     // Confirmed by a sign-up code (server) or by Firebase/Google.
     emailVerified: Boolean(profile.emailVerified) || firebaseUser.emailVerified,
     createdAt: creationTime(firebaseUser),
+    // An older API without the flag never asks for setup.
+    setupComplete: profile.setupComplete !== false,
   };
 }
 function creationTime(firebaseUser: FirebaseUser) {
@@ -207,6 +211,13 @@ export const authSession = {
       profile = await apiRequest<ServerProfile>('/auth/avatar', { method: 'PUT', headers: { 'Content-Type': image.type }, body: image });
     } catch (e) { throw avatarError(e); }
     if (!profile.avatarUrl) throw new Error('The server did not confirm your new avatar. Your previous avatar is unchanged; try again.');
+    publish({ status: 'authenticated', user: toUser(profile, firebaseUser), error: '' });
+  },
+  /** Ends first-run setup once hours and preferences are saved; the app opens when the server confirms. */
+  async completeSetup() {
+    const firebaseUser = requireAuth().currentUser;
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    const profile = await apiRequest<ServerProfile>('/auth/setup', { method: 'POST' });
     publish({ status: 'authenticated', user: toUser(profile, firebaseUser), error: '' });
   },
   async clearAvatar() {

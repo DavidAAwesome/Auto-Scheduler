@@ -119,3 +119,30 @@ input.switch:disabled { opacity: .5; cursor: not-allowed; }
 .plan-results li > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .plan-status { font-size: 11px; background: var(--notice-bg); color: var(--notice-text); padding: 4px 9px; border-radius: 20px; text-transform: capitalize; }
 .plan-status.is-scheduled { background: var(--available-bg); color: var(--available-text); }
+
+/* ---------- First-run setup: a single column, outside the app shell ---------- */
+.setup-gate { height: 100%; overflow-y: auto; background: var(--bg); }
+.setup-gate > .card { max-width: 480px; margin: 15vh auto 0; }
+.setup-page { min-height: 100%; background: var(--bg); }
+.setup-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 760px; margin: 0 auto; padding: 18px 16px; }
+.setup-main { display: grid; gap: 16px; max-width: 760px; margin: 0 auto; padding: 8px 16px 48px; outline: none; }
+.setup-intro h1 { font-size: clamp(24px, 4vw, 30px); letter-spacing: -0.5px; }
+.setup-intro .muted { margin-top: 6px; max-width: 56ch; line-height: 1.5; }
+.setup-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.setup-steps li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 700; }
+.setup-steps li.is-current { border-color: var(--primary); color: var(--text); background: var(--lavender); }
+.setup-steps li.is-done { color: var(--text); }
+.setup-step-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border-strong); font-size: 11.5px; }
+.setup-steps li.is-current .setup-step-mark, .setup-steps li.is-done .setup-step-mark { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.setup-card h2:focus { outline: none; }
+.setup-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
+.setup-example { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--lavender); font-size: 13px; line-height: 1.5; }
+.setup-example svg { flex-shrink: 0; margin-top: 2px; color: var(--primary); }
+.setup-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.setup-footer .form-error { flex-basis: 100%; margin: 0; order: -1; }
+.setup-summary { margin: 0 auto 0 0; }
+.setup-footer .button { min-width: 120px; justify-content: center; }
+@media (max-width: 640px) {
+  .setup-footer .button { flex: 1; }
+  .setup-summary { flex-basis: 100%; }
+}

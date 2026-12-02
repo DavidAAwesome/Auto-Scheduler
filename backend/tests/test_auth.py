@@ -13,7 +13,7 @@ def bearer(token):
 def test_first_request_creates_user_and_later_requests_reuse_it(environment):
     client, db = environment
     user = sign_in(client, email=' ALICE@Example.com ', name=' Alice ')
-    assert set(user) == {'id', 'name', 'email', 'avatarUrl', 'emailVerified'}
+    assert set(user) == {'id', 'name', 'email', 'avatarUrl', 'emailVerified', 'setupComplete'}
     assert user['name'] == 'Alice' and user['email'] == 'alice@example.com'
     assert user['avatarUrl'] is None
     saved = db.users.find_one({'firebase_uid': 'alice-uid'})
@@ -88,3 +88,35 @@ def test_cross_origin_mutations_rejected_and_cors_allows_frontend(environment):
                                                   'Access-Control-Request-Headers': 'authorization'})
     assert response.status_code == 200
     assert response.headers['access-control-allow-origin'] == 'http://localhost:5173'
+
+
+WEEK = [{'day': day, 'enabled': day < 5, 'periods': [{'start': 540, 'end': 1020}] if day < 5 else []} for day in range(7)]
+
+
+def test_new_accounts_go_through_setup_once(environment):
+    client, db = environment
+    assert sign_in(client)['setupComplete'] is False
+    # Setup can't finish before any working hours are saved: the scheduler would have nowhere to plan.
+    res = client.post('/auth/setup')
+    assert res.status_code == 409 and 'at least one day' in res.json()['detail']
+    closed = [{**day, 'enabled': False, 'periods': []} for day in WEEK]
+    assert client.put('/availability', json={'days': closed, 'timeZone': 'America/New_York', 'weekOverrides': [], 'reminders': False, 'reminderMinutes': 15}).status_code == 200
+    assert client.post('/auth/setup').status_code == 409
+    assert client.put('/availability', json={'days': WEEK, 'timeZone': 'America/New_York', 'weekOverrides': [], 'reminders': False, 'reminderMinutes': 15}).status_code == 200
+    done = client.post('/auth/setup')
+    assert done.status_code == 200 and done.json()['setupComplete'] is True
+    assert sign_in(client)['setupComplete'] is True
+    assert client.get('/auth/me').json()['setupComplete'] is True
+
+
+def test_accounts_from_before_setup_count_as_set_up(environment):
+    client, db = environment
+    sign_in(client)
+    db.users.update_one({'firebase_uid': 'alice-uid'}, {'$unset': {'setup_complete': ''}})
+    assert client.get('/auth/me').json()['setupComplete'] is True
+
+
+def test_setup_requires_sign_in(environment):
+    client, _ = environment
+    sign_out(client)
+    assert client.post('/auth/setup').status_code == 401

@@ -9,6 +9,7 @@ import Analytics from "./screens/Analytics";
 import Profile from "./screens/Profile";
 import Settings from "./screens/Settings";
 import Calendars from "./screens/Calendars";
+import Setup from "./screens/Setup";
 import "./App.css";
 const screens = {
   home: Home,
@@ -30,6 +31,8 @@ export default function App() {
   const session = useAuth();
   useEffect(() => { authSession.initialize(); }, []);
   const signedIn = session.status === "authenticated";
+  // New accounts choose their hours and pacing before anything else opens.
+  const needsSetup = signedIn && session.user?.setupComplete === false;
   const authRoute = route === "signup" ? "signup" : "login";
   const screen = Object.prototype.hasOwnProperty.call(screens, route) ? (route as keyof typeof screens) : "home";
   // Keep the URL meaningful: signed-in users leave auth pages, and unknown or retired routes
@@ -38,9 +41,9 @@ export default function App() {
     if (signedIn && route !== screen) window.location.replace("#/home");
   }, [signedIn, route, screen]);
   useEffect(() => {
-    document.title = `${signedIn ? titles[screen] : authRoute === "signup" ? "Sign up" : "Log in"} · AutoPlan`;
+    document.title = `${needsSetup ? "Set up" : signedIn ? titles[screen] : authRoute === "signup" ? "Sign up" : "Log in"} · AutoPlan`;
     document.getElementById("main-content")?.focus({ preventScroll: true });
-  }, [signedIn, screen, authRoute]);
+  }, [signedIn, needsSetup, screen, authRoute]);
   if (session.status === "loading") return <main className="login-page"><p role="status">Checking your session…</p></main>;
   if (session.status === "error") return (
     <main className="login-page">
@@ -55,6 +58,7 @@ export default function App() {
     </main>
   );
   if (!signedIn) return authRoute === "signup" ? <SignupPage /> : <LoginPage />;
+  if (needsSetup) return <div className="setup-gate"><WorkspaceGate><Setup /></WorkspaceGate></div>;
   const Screen = screens[screen];
   return (
     <AppLayout key={screen} route={screen}>
