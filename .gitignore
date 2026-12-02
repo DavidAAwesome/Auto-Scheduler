@@ -30,3 +30,4 @@ CLAUDE.md
 
 # Firebase Hosting deploy cache
 .firebase/
+firebase-debug.log
