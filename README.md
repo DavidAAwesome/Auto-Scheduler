@@ -64,6 +64,32 @@ Tests optionally read `TEST_MONGODB_URI`. Tests create randomly named databases 
 
 `.env` files are ignored by Git; committed `.env.example` files contain placeholders only. Production should serve the app and `/api` through the same HTTPS origin, forwarding `/api/*` to the backend with the `/api` prefix removed (for example `/api/auth/*` to `/auth/*` and `/api/avatars/*` to `/avatars/*`). Vite's development proxy is not a production deployment. `npm run preview` alone does not provide the API proxy.
 
+## Deployment
+
+The API runs on [Render](https://render.com) (free plan) and the website on Firebase Hosting in the same Firebase project, so Firebase sign-in already trusts the website's address.
+
+- `render.yaml`: Render Blueprint for the API (`backend/`, `uvicorn app.main:app`, health check `/health`). Secrets (`MONGODB_URI`, `BREVO_API_KEY`, `SMTP_FROM`, `OPENAI_API_KEY`) are entered once in Render's dashboard, never committed.
+- `firebase.json` / `.firebaserc`: serve `frontend/dist` from Firebase Hosting (project `aiautoscheduler-4c0fc`).
+- `frontend/.env.production`: `VITE_API_URL` is the deployed API address that `npm run build` puts into the website.
+
+Render's free plan blocks outbound SMTP, so on Render sign-up codes are sent through **Brevo's email API** (`BREVO_API_KEY`, free plan); locally, SMTP (Gmail App Password) still works. `SMTP_FROM` must be a sender verified in Brevo.
+
+Steps:
+
+1. **MongoDB Atlas → Network Access**: allow `0.0.0.0/0` (Render's free plan has no fixed IP address).
+2. **Brevo**: create a free account, verify the sender address (Senders & IP → Senders), and create an API key (SMTP & API → API Keys).
+3. **Render**: New → Blueprint → this repository. Enter `MONGODB_URI`, `BREVO_API_KEY`, `SMTP_FROM` (e.g. `AutoPlan <you@gmail.com>`) and, optionally, `OPENAI_API_KEY`. When it is live, open `https://auto-scheduler-lujb.onrender.com/health`. Put the service address Render shows in `frontend/.env.production` (currently `https://auto-scheduler-lujb.onrender.com`).
+4. **Website**, from the repository root:
+   ```sh
+   npm run build --prefix frontend
+   npx firebase-tools login
+   npx firebase-tools deploy --only hosting
+   ```
+   It is published at `https://aiautoscheduler-4c0fc.web.app`.
+5. **Optional, for Google Calendar import**: in Google Cloud Console → Credentials → the OAuth web client, add `https://aiautoscheduler-4c0fc.web.app` as an authorized JavaScript origin.
+
+The free Render API sleeps after 15 minutes without requests and takes about a minute to wake: open the `/health` link before a demo.
+
 ## Authentication API
 
 Signup, login, Google sign-in, password reset and logout happen in the browser through the Firebase SDK. Every API request sends `Authorization: Bearer <Firebase ID token>`.

@@ -26,6 +26,8 @@ class Settings:
     email_codes_to_log: bool = False
     # Most sign-up code emails sent in any 24 hours, across all addresses (Brevo's free plan allows 300 a day).
     signup_codes_per_day: int = 250
+    # Brevo's email API sends over HTTPS, for hosts that block SMTP (e.g. Render's free plan). Used when set.
+    brevo_api_key: str = ''
     # Second model pass that checks the assistant's free-text replies before they are shown.
     assistant_self_review: bool = True
     # Images (timetable photos) need a model that can place each cell under its day column; gpt-4o-mini cannot.
@@ -62,6 +64,7 @@ def get_settings() -> Settings:
         smtp_from=os.getenv('SMTP_FROM', '').strip(),
         email_codes_to_log=os.getenv('EMAIL_CODES_TO_LOG', '').strip().lower() in {'1', 'true', 'yes'},
         signup_codes_per_day=int(os.getenv('SIGNUP_CODES_PER_DAY', '250').strip() or 250),
+        brevo_api_key=os.getenv('BREVO_API_KEY', '').strip(),
         assistant_self_review=os.getenv('ASSISTANT_SELF_REVIEW', 'true').strip().lower() not in {'0', 'false', 'no', 'off'},
         openai_vision_model=os.getenv('OPENAI_VISION_MODEL', 'gpt-5.4').strip() or 'gpt-5.4',
     )
