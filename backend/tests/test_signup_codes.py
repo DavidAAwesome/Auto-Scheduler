@@ -231,3 +231,29 @@ def test_brevo_failure_is_reported_and_no_code_is_kept(environment, monkeypatch)
     response = request_code(client)
     assert response.status_code == 502 and 'could not be sent' in response.json()['detail']
     assert db.signup_codes.count_documents({}) == 0
+
+
+def test_a_shortened_brevo_key_is_a_clear_error_not_a_crash(environment, monkeypatch):
+    """Brevo's key list shows keys cut short with "…"; a key pasted from there used to crash the request (500 with
+    no CORS headers, so the page said "Cannot reach AutoPlan")."""
+    client, db = environment
+    use_brevo(monkeypatch)
+    monkeypatch.setenv('BREVO_API_KEY', 'xkeysib-abc12…')
+    signup_codes.get_settings.cache_clear()
+    calls = []
+    monkeypatch.setattr(signup_codes.urllib.request, 'urlopen', lambda *args, **kwargs: calls.append(1))
+    response = request_code(client)
+    assert response.status_code == 503 and 'misconfigured' in response.json()['detail']
+    assert calls == [] and db.signup_codes.count_documents({}) == 0
+
+
+def test_any_unexpected_brevo_error_is_reported_not_crashed(environment, monkeypatch):
+    client, db = environment
+    use_brevo(monkeypatch)
+
+    def explode(request, timeout, context):
+        raise ValueError('something odd')
+    monkeypatch.setattr(signup_codes.urllib.request, 'urlopen', explode)
+    response = request_code(client)
+    assert response.status_code == 502 and 'could not be sent' in response.json()['detail']
+    assert db.signup_codes.count_documents({}) == 0
