@@ -48,9 +48,11 @@ Backend (`backend/.env`; never expose these with a `VITE_` prefix):
 - `FIREBASE_PROJECT_ID`: required; the Firebase project whose ID tokens the API accepts. Must match `VITE_FIREBASE_PROJECT_ID`.
 - `ALLOWED_ORIGINS`: comma-separated exact frontend origins, without paths. Examples include localhost and 127.0.0.1 on ports 5173/5174. Wildcards are rejected.
 - `OPENAI_API_KEY`: optional. Enables `/assistant/chat`, `/schedule/interpret` and AI reading of text and images in `/plan/interpret` via the OpenAI Responses API (without it, typed plans use the built-in parser and images are refused). Never commit a real key; leave blank to use structured scheduling without AI.
-- `OPENAI_MODEL`: optional model id for those endpoints (default `gpt-4o-mini`; it must accept images for timetable photos).
+- `OPENAI_MODEL`: optional model id for those endpoints (default `gpt-4o-mini`).
 - `SMTP_HOST`, `SMTP_PORT` (default 587; 465 uses SSL), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`: email for sign-up codes. For Gmail use `smtp.gmail.com` and an [App Password](https://myaccount.google.com/apppasswords) (Google Account → Security → 2-Step Verification → App passwords). Without them, sign-up cannot send a code.
 - `EMAIL_CODES_TO_LOG`: development only; `true` prints sign-up codes to the API log instead of emailing them when SMTP is not set up.
+- `SIGNUP_CODES_PER_DAY`: most sign-up code emails sent in any 24 hours across all addresses (default 250, under Brevo's free 300 a day). Each network address can also request at most 10 codes an hour.
+- `OPENAI_VISION_MODEL`: optional model id used when an image is attached in `/plan/interpret` (default `gpt-4.1-mini`). gpt-4o-mini reads the text of a timetable but not which day column each class sits in, so it is not used for images.
 
 Frontend (`frontend/.env`):
 

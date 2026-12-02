@@ -150,3 +150,35 @@ def test_without_email_setup_the_server_says_so(environment, monkeypatch):
     signup_codes.get_settings.cache_clear()
     response = request_code(client)
     assert response.status_code == 503 and 'not set up' in response.json()['detail']
+
+
+def test_one_network_cannot_send_codes_to_many_addresses(environment, sent):
+    client, db = environment
+    for n in range(signup_codes.MAX_SENDS_PER_IP_PER_HOUR):
+        assert request_code(client, f'person{n}@example.com').status_code == 201
+    blocked = request_code(client, 'one.more@example.com')
+    assert blocked.status_code == 429 and 'network' in blocked.json()['detail']
+    elsewhere = client.post('/auth/signup-code', json={'email': 'one.more@example.com'}, headers={'X-Forwarded-For': '203.0.113.9'})
+    assert elsewhere.status_code == 201, 'another address still gets a code'
+    db.signup_code_sends.update_many({}, {'$set': {'sent_at': signup_codes.now() - timedelta(minutes=61)}})
+    assert request_code(client, 'later@example.com').status_code == 201, 'the limit resets after an hour'
+
+
+def test_daily_cap_covers_every_address_and_network(environment, sent, monkeypatch):
+    client, db = environment
+    monkeypatch.setenv('SIGNUP_CODES_PER_DAY', '3')
+    signup_codes.get_settings.cache_clear()
+    for n in range(3):
+        response = client.post('/auth/signup-code', json={'email': f'p{n}@example.com'}, headers={'X-Forwarded-For': f'198.51.100.{n}'})
+        assert response.status_code == 201
+    capped = client.post('/auth/signup-code', json={'email': 'p9@example.com'}, headers={'X-Forwarded-For': '198.51.100.99'})
+    assert capped.status_code == 429 and len(sent) == 3, 'no email is sent once the daily cap is reached'
+
+
+def test_a_failed_email_does_not_count_toward_the_limits(environment, monkeypatch):
+    client, db = environment
+    def fail(email, code):
+        raise signup_codes.HTTPException(status_code=502, detail='down')
+    monkeypatch.setattr(signup_codes, 'send_code_email', fail)
+    assert request_code(client).status_code == 502
+    assert db.signup_code_sends.count_documents({}) == 0

@@ -225,6 +225,10 @@ Rules:
   repeatStartDate/repeatUntil when they are visible or stated; otherwise leave them null (the app will ask).
 - For images, extract only what is visible. Put the original wording of each row in sourceText. List fields you
   cannot read in unreadableFields. Do not fill priority unless it is stated.
+- For a timetable image, read each class's day from the column or row header it sits under (or a days code such as
+  MWF, TR, TTh: M=Monday, T=Tuesday, W=Wednesday, R or Th=Thursday, F=Friday, S=Saturday, U=Sunday). Return ONE item
+  per class and time with all of its days in repeatWeekdays, never one item per day. Keep course codes in the title
+  ("BIO 110 - Intro Biology", "CHEM Lab", "MATH 220"). Semester start/end dates count only when written in the image.
 - dependsOnTitles: only when the user explicitly says one item must come after another.
 - existingTaskTitles are already saved. Use them only for dependsOnTitles; never return them as items unless the message
   itself names them.
@@ -338,6 +342,9 @@ def _convert_item(item: LlmItem, index: int, titles: dict[str, str]) -> PlanDraf
     said = (item.sourceText or '').lower()
     clear_times = ({720} if 'noon' in said else set()) | ({0, 1439, 1440} if 'midnight' in said else set())
     ambiguous = [f for f in ambiguous if f not in given or given[f] not in clear_times]
+    if re.search(rf'\d\s*{MERIDIEM}\s*(?:-|–|to|until)\s*\d{{1,2}}(?::\d{{2}})?\s*{MERIDIEM}', said):
+        # "10:00 AM - 10:50 AM" (a registration screenshot) states both; there is no AM/PM question to ask.
+        ambiguous = [f for f in ambiguous if f not in {'start', 'end'}]
     if item.kind == 'fixed_event' and _crosses_noon(item.sourceText or ''):
         ambiguous = [f for f in ambiguous if f not in {'start', 'end'}]
         if start is not None and end is not None and end <= start:
@@ -392,6 +399,9 @@ def _stated_date(draft: PlanDraft) -> str | None:
         if due:
             return due[1]
     found = {match[0] for match in re.finditer(rf'\b(?:{DATE})', text)}
+    if len(found) > 1:
+        # "Tue Nov 24": the weekday only labels the calendar date beside it.
+        found = {f for f in found if not re.fullmatch(rf'(?:next |this )?{WD}', f)} or found
     return found.pop() if len(found) == 1 else None
 
 
@@ -776,6 +786,8 @@ def reading_drafts(reading: ImageReading, today: date) -> list[PlanDraft]:
     """Other items go through the usual cross-checks. Timetable blocks are converted directly: their text
     ("ICSI 571 Lecture · 8:00AM - 9:20AM") has no day words for the text parser to check them against."""
     others = drafts_from_extraction(Extraction(items=reading.items, notes=[]), today) if reading.items else []
+    # A list-style timetable often comes back as one dated item per class meeting: same name and times become weekly.
+    others = weekly_timetable(others)
     events = [_convert_item(item, len(others) + i, {}) for i, item in enumerate(reading_items(reading))]
     return (others + events)[:MAX_ITEMS]
 
@@ -824,6 +836,47 @@ def call_vision_model(inputs: list[dict]) -> ImageReading:
     """Reads an image with OPENAI_VISION_MODEL, else OPENAI_MODEL. Tests replace it with canned results."""
     settings = get_settings()
     return _parse(inputs, ImageReading, settings.openai_vision_model or settings.openai_model)
+
+
+def weekly_timetable(drafts: list[PlanDraft]) -> list[PlanDraft]:
+    """A photographed timetable is weekly. Vision models read each cell under its day column well but often return
+    every cell as a one-time event on its next date ("CS 101" on Mon, Wed and Fri as three items). Events with the
+    same name and times become one weekly event, its weekdays taken from those dates. When nothing in the image
+    repeats, it is a list of one-off events (a screenshot of appointments) and is left alone."""
+    def key(draft: PlanDraft):
+        return ((draft.title or '').lower(), draft.start, draft.end)
+
+    def days(draft: PlanDraft) -> set[int]:
+        found = set(draft.repeat.weekdays) if draft.repeat else set()
+        try:
+            return found | ({date.fromisoformat(draft.date).weekday()} if draft.date else set())
+        except ValueError:
+            return found
+    groups: dict[tuple, list[PlanDraft]] = {}
+    for draft in drafts:
+        if draft.kind == 'fixed_event' and draft.title and draft.start is not None and days(draft):
+            groups.setdefault(key(draft), []).append(draft)
+    if not any(len(set().union(*map(days, group))) > 1 or any(d.repeat for d in group) for group in groups.values()):
+        return drafts
+    merged, done = [], set()
+    for draft in drafts:
+        group = groups.get(key(draft)) if draft.kind == 'fixed_event' else None
+        if not group or not any(draft is d for d in group):
+            merged.append(draft)
+            continue
+        if key(draft) in done:
+            continue
+        done.add(key(draft))
+        repeats = [d.repeat for d in group if d.repeat]
+        merged.append(group[0].model_copy(update={
+            'date': None,
+            'repeat': DraftRepeat(weekdays=sorted(set().union(*map(days, group))),
+                                  startDate=next((r.startDate for r in repeats if r.startDate), None),
+                                  until=next((r.until for r in repeats if r.until), None)),
+            'location': next((d.location for d in group if d.location), None),
+            'ambiguous': sorted({f for d in group for f in d.ambiguous} - {'date', 'repeat.weekdays'}),
+            'unreadable': sorted({f for d in group for f in d.unreadable})}))
+    return merged
 
 
 def extract_with_model(text: str, image: tuple[str, bytes] | None, now: datetime, zone: ZoneInfo,
@@ -880,7 +933,7 @@ def _extract_image(text: str, image: tuple[str, bytes], local: datetime, zone: Z
         raise
     except Exception as exc:
         raise HTTPException(502, 'The AI provider request failed. Your image was kept; try again.') from exc
-    drafts = [_without_guesses(d, local, zone) for d in reading_drafts(reading, local.date())]
+    drafts = [resolve_stated_dates(_without_guesses(d, local, zone), local) for d in reading_drafts(reading, local.date())]
     notes = reading.notes[:3]
     if reading.layout == 'weekly_grid' and not any(column.blocks for column in reading.columns):
         notes.append('This looks like a timetable, but no blocks could be read. Try a sharper or closer screenshot.')
@@ -899,6 +952,7 @@ WD = r'(?:mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:s|nesday)?s?|thu(?:r(?:s(?:day
 MONTH = r'(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?'
 DATE = (rf'(?:today|tonight|tomorrow|day after tomorrow|(?:next |this )?{WD}\b|\d{{4}}-\d{{2}}-\d{{2}}|'
         rf'{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+20\d\d\b)?|\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH}(?:,?\s+20\d\d\b)?|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?)')
+MERIDIEM = r'(?:am|pm|a\.m\.|p\.m\.)'
 TIME = r'(?:\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight)'
 # After "at"/"@" a bare hour is a clock time too ("due Friday at 5"), but never a length ("at 5 hours").
 TIME_AT = rf'(?:{TIME}|\d{{1,2}}(?![\d:])(?!\s*(?:h|hr|hrs|hours?|m|min|mins|minutes?)\b))'

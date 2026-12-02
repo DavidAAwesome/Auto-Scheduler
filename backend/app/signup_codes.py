@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import certifi
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.config import get_settings
@@ -28,6 +28,10 @@ CODE_LENGTH = 6
 CODE_LIFETIME = timedelta(minutes=5)
 RESEND_AFTER = timedelta(seconds=60)
 MAX_SENDS_PER_HOUR = 5
+# Per network address, so one visitor can't send codes to many different emails. The address comes from
+# X-Forwarded-For when a proxy (Render, the Vite dev server) sets it; a client can fake that header, which is why the
+# daily cap below is the hard limit.
+MAX_SENDS_PER_IP_PER_HOUR = 10
 MAX_WRONG_ATTEMPTS = 5
 # After a correct code, how long the browser has to finish creating the account.
 VERIFIED_FOR = timedelta(minutes=30)
@@ -75,6 +79,22 @@ def is_verified(db, email: str) -> bool:
     return bool(record and aware(record['expires_at']) > now())
 
 
+def client_ip(request: Request) -> str:
+    forwarded = request.headers.get('x-forwarded-for', '')
+    first = forwarded.split(',')[0].strip()
+    return first or (request.client.host if request.client else 'unknown')
+
+
+def check_send_limits(db, ip: str, current: datetime):
+    """Limits on all code emails, not one address: per IP per hour, and a daily total that keeps the email
+    provider's free quota (Brevo: 300 a day) for real sign-ups."""
+    if db.signup_code_sends.count_documents({'ip': ip, 'sent_at': {'$gt': current - timedelta(hours=1)}}) >= MAX_SENDS_PER_IP_PER_HOUR:
+        raise HTTPException(status_code=429, detail='Too many codes were requested from this network. Try again in an hour.')
+    if db.signup_code_sends.count_documents({'sent_at': {'$gt': current - timedelta(days=1)}}) >= get_settings().signup_codes_per_day:
+        log.error('Daily sign-up code limit (%s) reached; refusing more codes today.', get_settings().signup_codes_per_day)
+        raise HTTPException(status_code=429, detail='Sign-up is very busy right now. Try again later today.')
+
+
 def send_code_email(email: str, code: str):
     settings = get_settings()
     if not settings.smtp_host:
@@ -112,7 +132,7 @@ def send_code_email(email: str, code: str):
 
 
 @router.post('', response_model=CodeSent, status_code=201)
-def send_code(data: CodeRequest, db=Depends(get_database)):
+def send_code(data: CodeRequest, request: Request, db=Depends(get_database)):
     email = data.email
     if db.users.find_one({'email': email}, {'_id': 1}):
         raise HTTPException(status_code=409, detail='An account with this email already exists. Sign in instead.')
@@ -127,9 +147,12 @@ def send_code(data: CodeRequest, db=Depends(get_database)):
             window_start, sends = aware(previous['window_start']), previous.get('sends', 1)
         if sends >= MAX_SENDS_PER_HOUR:
             raise HTTPException(status_code=429, detail='Too many codes were requested for this email. Try again in an hour.')
+    ip = client_ip(request)
+    check_send_limits(db, ip, current)
     code = f'{secrets.randbelow(10 ** CODE_LENGTH):0{CODE_LENGTH}d}'
     salt = secrets.token_hex(16)
     send_code_email(email, code)
+    db.signup_code_sends.insert_one({'ip': ip, 'sent_at': current})
     db.signup_codes.update_one({'email': email}, {'$set': {
         'email': email, 'code_hash': hash_code(code, salt), 'salt': salt, 'attempts': 0,
         'sent_at': current, 'expires_at': current + CODE_LIFETIME, 'window_start': window_start, 'sends': sends + 1,

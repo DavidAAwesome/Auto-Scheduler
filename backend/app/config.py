@@ -24,10 +24,13 @@ class Settings:
     smtp_from: str = ''
     # Development only: print sign-up codes to the server log instead of failing when SMTP isn't set up.
     email_codes_to_log: bool = False
+    # Most sign-up code emails sent in any 24 hours, across all addresses (Brevo's free plan allows 300 a day).
+    signup_codes_per_day: int = 250
     # Second model pass that checks the assistant's free-text replies before they are shown.
     assistant_self_review: bool = True
-    # Reading images (timetables) needs a stronger vision model than chat does. Empty: use openai_model.
-    openai_vision_model: str = ''
+    # Images (timetable photos) need a model that can place each cell under its day column; gpt-4o-mini cannot.
+    # gpt-5.4 read real timetables best in testing (2026-12-02); gpt-4.1 still put blocks on neighbouring days.
+    openai_vision_model: str = 'gpt-5.4'
 
 
 @lru_cache
@@ -58,6 +61,7 @@ def get_settings() -> Settings:
         smtp_password=os.getenv('SMTP_PASSWORD', '').replace(' ', ''),
         smtp_from=os.getenv('SMTP_FROM', '').strip(),
         email_codes_to_log=os.getenv('EMAIL_CODES_TO_LOG', '').strip().lower() in {'1', 'true', 'yes'},
-        openai_vision_model=os.getenv('OPENAI_VISION_MODEL', '').strip(),
+        signup_codes_per_day=int(os.getenv('SIGNUP_CODES_PER_DAY', '250').strip() or 250),
         assistant_self_review=os.getenv('ASSISTANT_SELF_REVIEW', 'true').strip().lower() not in {'0', 'false', 'no', 'off'},
+        openai_vision_model=os.getenv('OPENAI_VISION_MODEL', 'gpt-5.4').strip() or 'gpt-5.4',
     )

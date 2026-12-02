@@ -235,7 +235,7 @@ test('chat parsing: breaks, moves, repair, explanations and today map to service
 test('model intents are validated before anything runs', () => {
   const answer = (intent: AssistantReply['intent'], params: Partial<AssistantReply['params']> = {}): AssistantReply =>
     ({ reply: 'Which one?', intent, params: { breakMinutes: null, taskId: null, notBefore: null, ...params }, provider: 'openai' });
-  const state = { tasks: fixture.tasks };
+  const state = { tasks: fixture.tasks, availability: fixture.availability }; // the account time zone, not this computer's
   assert.equal(requestFromIntent(answer('none'), state), null);
   assert.deepEqual(requestFromIntent(answer('show_today'), state), { command: 'show_today' });
   assert.deepEqual(requestFromIntent(answer('request_break', { breakMinutes: 30 }), state), { command: 'request_break', minutes: 30 });
